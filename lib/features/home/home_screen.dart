@@ -1,0 +1,758 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/haptics.dart';
+import '../../core/widgets/adaptive_widgets.dart';
+import '../../data/models/money_entry.dart';
+import '../../data/models/savings_goal.dart';
+import '../../state/finance_provider.dart';
+import '../../state/theme_provider.dart';
+import '../daily_log/widgets/entry_row_tile.dart';
+import '../entry_sheet/quick_entry_sheet.dart';
+import '../savings_goal/edit_goal_sheet.dart';
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({
+    super.key,
+    required this.onOpenDailyLog,
+    required this.onOpenGoal,
+  });
+
+  final VoidCallback onOpenDailyLog;
+  final VoidCallback onOpenGoal;
+
+  Future<void> _confirmAndDelete(BuildContext context, MoneyEntry entry) async {
+    if (entry.id == null) return;
+    final confirmed = await showAdaptiveConfirmDialog(
+      context: context,
+      title: 'Delete entry?',
+      message:
+          'Remove ${entry.displayCategory} (${CurrencyFormatter.formatCentavos(entry.amountCentavos)})?',
+    );
+    if (!confirmed || !context.mounted) return;
+    await context.read<FinanceProvider>().deleteEntry(entry.id!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final provider = context.watch<FinanceProvider>();
+    final todayEntries = provider.todayEntries;
+    final recentToday = todayEntries.take(3).toList();
+
+    final heroPrimaryText = isDark ? Colors.white : palette.textPrimary;
+    final heroSecondaryText = isDark
+        ? Colors.white.withValues(alpha: 0.78)
+        : palette.textSecondary;
+    final heroPillBg = isDark
+        ? Colors.white.withValues(alpha: 0.15)
+        : Colors.white.withValues(alpha: 0.72);
+    final heroPillBorder = isDark
+        ? Colors.white.withValues(alpha: 0.16)
+        : palette.border;
+
+    return Stack(
+      children: [
+        // Atmospheric cobalt-to-midnight (dark) or cobalt-mist-to-alabaster (light)
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.34, 0.56],
+                colors: isDark
+                    ? const [
+                        AppColors.heroGradientTop,
+                        AppColors.heroGradientMid,
+                        AppColors.heroGradientBottom,
+                      ]
+                    : const [
+                        AppColors.lightHeroGradientTop,
+                        AppColors.lightHeroGradientMid,
+                        AppColors.lightHeroGradientBottom,
+                      ],
+              ),
+            ),
+          ),
+        ),
+
+        SafeArea(
+          bottom: false,
+          child: CustomScrollView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            slivers: [
+              // Top bar: Wordmark + Date pill + Light/Dark Mode Toggle
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'IponQuest',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: AppTheme.displayFont,
+                            color: heroPrimaryText,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            fontVariations: AppTheme.boldVariation,
+                            letterSpacing: -0.8,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: heroPillBg,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: heroPillBorder),
+                        ),
+                        child: Text(
+                          CurrencyFormatter.formatHeaderDate(DateTime.now()),
+                          style: TextStyle(
+                            color: heroPrimaryText.withValues(alpha: 0.92),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TactileScale(
+                        onTap: () {
+                          AppHaptics.selection();
+                          context
+                              .read<ThemeProvider>()
+                              .toggleLightDark(brightness);
+                        },
+                        child: Tooltip(
+                          message: isDark
+                              ? 'Switch to Light Mode'
+                              : 'Switch to Dark Mode',
+                          child: Container(
+                            key: const Key('theme_toggle_button'),
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: heroPillBg,
+                              border: Border.all(color: heroPillBorder),
+                            ),
+                            child: Icon(
+                              isDark
+                                  ? Icons.light_mode_outlined
+                                  : Icons.dark_mode_outlined,
+                              size: 16,
+                              color: heroPrimaryText,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Centered Hero Balance ("Money Left") + Today's Spending Pill
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                  child: Column(
+                    children: [
+                      Text(
+                        'Personal · Money Left',
+                        style: TextStyle(
+                          color: heroSecondaryText,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.1,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Animated oversized balance with consistent ₱#,##0.00 format
+                      TweenAnimationBuilder<double>(
+                        tween: Tween<double>(
+                          begin: 0,
+                          end: provider.moneyLeftCentavos.toDouble(),
+                        ),
+                        duration: const Duration(milliseconds: 450),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, _) {
+                          final parts = CurrencyFormatter.splitHeroParts(
+                            value.round(),
+                          );
+                          return RichText(
+                            textAlign: TextAlign.center,
+                            text: TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: parts.whole,
+                                  style: TextStyle(
+                                    fontFamily: AppTheme.displayFont,
+                                    color: heroPrimaryText,
+                                    fontSize: 48,
+                                    fontWeight: FontWeight.w700,
+                                    fontVariations: AppTheme.boldVariation,
+                                    letterSpacing: -1.8,
+                                    height: 1.05,
+                                    fontFeatures: AppTheme.tabularFigures,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: parts.decimals,
+                                  style: TextStyle(
+                                    fontFamily: AppTheme.displayFont,
+                                    color: heroPrimaryText.withValues(
+                                      alpha: 0.74,
+                                    ),
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w600,
+                                    fontVariations: AppTheme.semiBoldVariation,
+                                    letterSpacing: -0.5,
+                                    fontFeatures: AppTheme.tabularFigures,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Frosted Today's Spending pill (tappable -> Daily Log)
+                      TactileScale(
+                        onTap: onOpenDailyLog,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: heroPillBg,
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(color: heroPillBorder),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                "Today's Spending",
+                                style: TextStyle(
+                                  color: heroSecondaryText,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                CurrencyFormatter.formatCentavos(
+                                  provider.todaySpendingCentavos,
+                                ),
+                                style: TextStyle(
+                                  color: heroPrimaryText,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: AppTheme.tabularFigures,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Distinct Semantic Quick Actions: Green Income & Red Expense
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _SemanticQuickButton(
+                          label: 'Income',
+                          icon: Icons.south_west_rounded,
+                          accentColor: palette.income,
+                          surfaceColor: isDark
+                              ? palette.income.withValues(alpha: 0.22)
+                              : palette.incomeTint,
+                          borderColor: palette.income.withValues(
+                            alpha: isDark ? 0.45 : 0.32,
+                          ),
+                          textColor: isDark ? Colors.white : palette.income,
+                          onTap: () => showQuickEntrySheet(
+                            context,
+                            initialType: EntryType.income,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _SemanticQuickButton(
+                          label: 'Expense',
+                          icon: Icons.north_east_rounded,
+                          accentColor: palette.expense,
+                          surfaceColor: isDark
+                              ? palette.expense.withValues(alpha: 0.22)
+                              : palette.expenseTint,
+                          borderColor: palette.expense.withValues(
+                            alpha: isDark ? 0.45 : 0.32,
+                          ),
+                          textColor: isDark ? Colors.white : palette.expense,
+                          onTap: () => showQuickEntrySheet(
+                            context,
+                            initialType: EntryType.expense,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Main Content Cards (extra bottom clearance so FAB never covers content)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 160),
+                sliver: SliverList.list(
+                  children: [
+                    // Today's Activity Card with centered "See all"
+                    Container(
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        color: palette.surface,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: palette.border),
+                      ),
+                      child: recentToday.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 42,
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      color: palette.surfaceAlt,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border:
+                                          Border.all(color: palette.border),
+                                    ),
+                                    child: Icon(
+                                      Icons.schedule_rounded,
+                                      size: 20,
+                                      color: palette.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'No entries today yet',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(fontSize: 15),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Tap Income, Expense, or + to log.',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Column(
+                              children: [
+                                ListView.separated(
+                                  shrinkWrap: true,
+                                  physics:
+                                      const NeverScrollableScrollPhysics(),
+                                  itemCount: recentToday.length,
+                                  separatorBuilder: (_, _) =>
+                                      const Divider(indent: 66),
+                                  itemBuilder: (context, index) {
+                                    final entry = recentToday[index];
+                                    return EntryRowTile(
+                                      entry: entry,
+                                      onEdit: () => showQuickEntrySheet(
+                                        context,
+                                        existingEntry: entry,
+                                      ),
+                                      onDelete: () =>
+                                          _confirmAndDelete(context, entry),
+                                    );
+                                  },
+                                ),
+                                const Divider(),
+                                InkWell(
+                                  onTap: onOpenDailyLog,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        'See all',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: palette.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Savings Goal Progress Card
+                    _SavingsGoalCard(
+                      goal: provider.activeGoal,
+                      savedCentavos: provider.currentSavedCentavos,
+                      onTap: provider.activeGoal == null
+                          ? () => showEditGoalSheet(context)
+                          : onOpenGoal,
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Compact Total In / Total Out Summary Row
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _SummaryMiniCard(
+                            label: 'Total Income',
+                            amount: CurrencyFormatter.formatCentavos(
+                              provider.totalIncomeCentavos,
+                            ),
+                            color: palette.income,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _SummaryMiniCard(
+                            label: 'Total Expenses',
+                            amount: CurrencyFormatter.formatCentavos(
+                              provider.totalExpenseCentavos,
+                            ),
+                            color: palette.expense,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SemanticQuickButton extends StatelessWidget {
+  const _SemanticQuickButton({
+    required this.label,
+    required this.icon,
+    required this.accentColor,
+    required this.surfaceColor,
+    required this.borderColor,
+    required this.textColor,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color accentColor;
+  final Color surfaceColor;
+  final Color borderColor;
+  final Color textColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return TactileScale(
+      onTap: onTap,
+      child: Container(
+        height: 52,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: surfaceColor,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: borderColor, width: 1.2),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: accentColor,
+              ),
+              child: Icon(icon, color: Colors.white, size: 16),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SummaryMiniCard extends StatelessWidget {
+  const _SummaryMiniCard({
+    required this.label,
+    required this.amount,
+    required this.color,
+  });
+
+  final String label;
+  final String amount;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: palette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 5),
+          Text(
+            amount,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: color,
+              fontFeatures: AppTheme.tabularFigures,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SavingsGoalCard extends StatelessWidget {
+  const _SavingsGoalCard({
+    required this.goal,
+    required this.savedCentavos,
+    required this.onTap,
+  });
+
+  final SavingsGoal? goal;
+  final int savedCentavos;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    if (goal == null) {
+      return TactileScale(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: palette.surface,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: palette.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: palette.surfaceAlt,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Icon(
+                  Icons.flag_outlined,
+                  color: palette.accent,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Set a Savings Goal',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Track target amount, date, and progress',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: palette.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final progress = goal!.progressRatio(savedCentavos);
+    final percent = (progress * 100).round();
+    final remaining = goal!.remainingCentavos(savedCentavos);
+    final reached = remaining == 0;
+
+    return TactileScale(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: palette.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'Savings Goal',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const Spacer(),
+                Text(
+                  '$percent%',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: reached ? palette.income : palette.accent,
+                    fontFeatures: AppTheme.tabularFigures,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              goal!.name,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const SizedBox(height: 12),
+
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: Container(
+                height: 7,
+                color: palette.surfaceAlt,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: progress),
+                  duration: const Duration(milliseconds: 450),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, value, _) {
+                    return FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: value.clamp(0.0, 1.0),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: reached ? palette.income : palette.accent,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${CurrencyFormatter.formatCentavos(savedCentavos)} / ${CurrencyFormatter.formatCentavos(goal!.targetAmountCentavos)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
+                      fontFeatures: AppTheme.tabularFigures,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  reached
+                      ? 'Goal reached!'
+                      : 'Need ${CurrencyFormatter.formatCentavos(remaining)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: reached ? palette.income : palette.textSecondary,
+                    fontFeatures: AppTheme.tabularFigures,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
