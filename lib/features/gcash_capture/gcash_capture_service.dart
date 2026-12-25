@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../state/finance_provider.dart';
@@ -11,9 +10,8 @@ class GCashCaptureService {
     'com.iponquest.iponquest/gcash_capture',
   );
 
-  /// Only visible and active on Android. Hidden on iOS and Web/PWA.
-  static bool get isSupportedPlatform =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  /// Notification listener permission removed to avoid Play Protect false positives.
+  static bool get isSupportedPlatform => false;
 
   static Future<bool> isNotificationAccessGranted() async {
     if (!isSupportedPlatform) return false;
