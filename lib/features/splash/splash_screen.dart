@@ -3,13 +3,17 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_shell.dart';
 import '../../core/theme/app_theme.dart';
 
-/// Theme-aware minimalist splash screen:
-/// 1. Staggered rise-in of "IponQuest"
-/// 2. A minimalist wallet/vault fades in below
-/// 3. "IponQuest" smoothly glides and deposits into the wallet, which catches it
-///    with a subtle tactile bounce before fading into the Home screen
+/// Fast, theme-aware wallet-deposit splash screen:
+/// - Renders on frame 1 while SQLite/settings load in parallel via [readyFuture]
+/// - Smooth staggered rise-in of "IponQuest" -> deposits into minimalist wallet
+/// - Navigates cleanly as soon as both animation and [readyFuture] complete
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({
+    super.key,
+    this.readyFuture,
+  });
+
+  final Future<void>? readyFuture;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -28,25 +32,20 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    // Timeline (1900ms total, started after first frame renders):
-    // 0.00 - 0.38 (~720ms): staggered rise-in of "IponQuest"
-    // 0.32 - 0.52 (~380ms): minimalist wallet glides into place below
-    // 0.56 - 0.84 (~530ms): "IponQuest" drops, shrinks, and deposits into wallet
-    // 0.78 - 0.94 (~300ms): wallet catches it with a crisp subtle bounce
-    // 0.94 - 1.00 (~110ms): clean beat -> fade into Home
+    // Crisp, snappy 1450ms total choreography (runs concurrently with DB load)
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1900),
+      duration: const Duration(milliseconds: 1450),
     );
 
     _walletAppear = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.32, 0.52, curve: Curves.easeOutCubic),
+      curve: const Interval(0.28, 0.50, curve: Curves.easeOutCubic),
     );
 
     _depositProgress = CurvedAnimation(
       parent: _controller,
-      curve: const Interval(0.56, 0.84, curve: Curves.easeInCubic),
+      curve: const Interval(0.54, 0.84, curve: Curves.easeInCubic),
     );
 
     _walletBounce = TweenSequence<double>([
@@ -68,13 +67,13 @@ class _SplashScreenState extends State<SplashScreen>
     ]).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.78, 0.95),
+        curve: const Interval(0.78, 0.96),
       ),
     );
 
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
-        _goToHome();
+        _finishAndNavigate();
       }
     });
 
@@ -83,12 +82,20 @@ class _SplashScreenState extends State<SplashScreen>
     });
   }
 
-  void _goToHome() {
+  Future<void> _finishAndNavigate() async {
+    if (_navigated) return;
+    if (widget.readyFuture != null) {
+      try {
+        await widget.readyFuture;
+      } catch (_) {
+        // Never trap the user on the splash screen
+      }
+    }
     if (!mounted || _navigated) return;
     _navigated = true;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
-        transitionDuration: const Duration(milliseconds: 360),
+        transitionDuration: const Duration(milliseconds: 300),
         pageBuilder: (_, _, _) => const AppShell(),
         transitionsBuilder: (_, animation, _, child) {
           return FadeTransition(
@@ -131,7 +138,6 @@ class _SplashScreenState extends State<SplashScreen>
                 final walletT = _walletAppear.value;
                 final caught = _controller.value >= 0.78;
 
-                // Wordmark drops down into the wallet slot & scales down cleanly
                 final wordmarkOffsetY = depositT * 66.0;
                 final wordmarkScale = 1.0 - (depositT * 0.72);
                 final wordmarkOpacity =
@@ -142,7 +148,6 @@ class _SplashScreenState extends State<SplashScreen>
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      // Wordmark ("IponQuest") rising in, then depositing into wallet
                       Positioned(
                         top: 28,
                         child: ExcludeSemantics(
@@ -156,8 +161,8 @@ class _SplashScreenState extends State<SplashScreen>
                                   mainAxisSize: MainAxisSize.min,
                                   children: List.generate(chars.length, (index) {
                                     final start =
-                                        (index * 0.028).clamp(0.0, 0.26);
-                                    final end = (start + 0.18).clamp(0.0, 0.42);
+                                        (index * 0.025).clamp(0.0, 0.24);
+                                    final end = (start + 0.18).clamp(0.0, 0.40);
                                     final t = CurvedAnimation(
                                       parent: _controller,
                                       curve: Interval(
@@ -195,8 +200,6 @@ class _SplashScreenState extends State<SplashScreen>
                           ),
                         ),
                       ),
-
-                      // Minimalist Wallet / Vault catching the deposit below
                       Positioned(
                         bottom: 24,
                         child: Opacity(
@@ -208,7 +211,6 @@ class _SplashScreenState extends State<SplashScreen>
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  // Subtle vault slot hairline
                                   Container(
                                     width: 28,
                                     height: 2.5,
@@ -221,7 +223,7 @@ class _SplashScreenState extends State<SplashScreen>
                                     ),
                                   ),
                                   AnimatedContainer(
-                                    duration: const Duration(milliseconds: 220),
+                                    duration: const Duration(milliseconds: 200),
                                     curve: Curves.easeOutCubic,
                                     width: 60,
                                     height: 60,

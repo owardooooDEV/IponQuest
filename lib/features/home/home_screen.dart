@@ -5,12 +5,17 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/widgets/adaptive_widgets.dart';
+import '../../core/widgets/entry_actions.dart';
+import '../../data/models/daily_budget.dart';
 import '../../data/models/money_entry.dart';
 import '../../data/models/savings_goal.dart';
 import '../../state/finance_provider.dart';
 import '../../state/theme_provider.dart';
+import '../budget/daily_budget_sheet.dart';
 import '../daily_log/widgets/entry_row_tile.dart';
 import '../entry_sheet/quick_entry_sheet.dart';
+import '../gcash_capture/gcash_capture_service.dart';
+import '../gcash_capture/gcash_drafts_sheet.dart';
 import '../savings_goal/edit_goal_sheet.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -24,15 +29,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback onOpenGoal;
 
   Future<void> _confirmAndDelete(BuildContext context, MoneyEntry entry) async {
-    if (entry.id == null) return;
-    final confirmed = await showAdaptiveConfirmDialog(
-      context: context,
-      title: 'Delete entry?',
-      message:
-          'Remove ${entry.displayCategory} (${CurrencyFormatter.formatCentavos(entry.amountCentavos)})?',
-    );
-    if (!confirmed || !context.mounted) return;
-    await context.read<FinanceProvider>().deleteEntry(entry.id!);
+    await confirmAndDeleteEntryWithUndo(context, entry);
   }
 
   @override
@@ -130,6 +127,52 @@ class HomeScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (GCashCaptureService.isSupportedPlatform) ...[
+                        TactileScale(
+                          onTap: () => showGCashDraftsSheet(context),
+                          child: Tooltip(
+                            message: 'GCash Auto-Drafts',
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  key: const Key('gcash_drafts_button'),
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: heroPillBg,
+                                    border: Border.all(color: heroPillBorder),
+                                  ),
+                                  child: Icon(
+                                    Icons.notifications_none_rounded,
+                                    size: 16,
+                                    color: heroPrimaryText,
+                                  ),
+                                ),
+                                if (provider.pendingDrafts.isNotEmpty)
+                                  Positioned(
+                                    right: -1,
+                                    top: -1,
+                                    child: Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: palette.income,
+                                        border: Border.all(
+                                          color: palette.canvas,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       TactileScale(
                         onTap: () {
                           AppHaptics.selection();
@@ -330,6 +373,72 @@ class HomeScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 160),
                 sliver: SliverList.list(
                   children: [
+                    // Android-only Pending GCash Drafts Banner (hidden on iOS & Web)
+                    if (GCashCaptureService.isSupportedPlatform &&
+                        provider.pendingDrafts.isNotEmpty) ...[
+                      TactileScale(
+                        onTap: () => showGCashDraftsSheet(context),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: palette.accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: palette.accent.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.notifications_active_outlined,
+                                color: palette.accent,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '${provider.pendingDrafts.length} GCash ${provider.pendingDrafts.length == 1 ? 'draft' : 'drafts'} ready to review',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: palette.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                'Review',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // Wallets Card: Cash & GCash balances + 1-tap Transfer
+                    _WalletsBreakdownCard(
+                      cashBalance: provider.cashBalanceCentavos,
+                      gcashBalance: provider.gcashBalanceCentavos,
+                      onTransferTap: () => showQuickEntrySheet(
+                        context,
+                        initialType: EntryType.transfer,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Daily Budget Card (Today's budget + non-blocking over-budget warning)
+                    _DailyBudgetCard(
+                      budget: provider.todayBudget,
+                      todaySpentCentavos: provider.todaySpendingCentavos,
+                      onTap: () => showDailyBudgetSheet(context),
+                    ),
+                    const SizedBox(height: 14),
+
                     // Today's Activity Card with centered "See all"
                     Container(
                       clipBehavior: Clip.antiAlias,
@@ -471,6 +580,328 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DailyBudgetCard extends StatelessWidget {
+  const _DailyBudgetCard({
+    required this.budget,
+    required this.todaySpentCentavos,
+    required this.onTap,
+  });
+
+  final DailyBudget? budget;
+  final int todaySpentCentavos;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    if (budget == null) {
+      return TactileScale(
+        onTap: onTap,
+        child: Container(
+          key: const Key('set_daily_budget_card'),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: palette.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: palette.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: palette.surfaceAlt,
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Icon(
+                  Icons.tune_rounded,
+                  size: 19,
+                  color: palette.accent,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Set Daily Budget',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontSize: 15),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Set a spending limit for today or any date',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: palette.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final isOver = budget!.isOverBudget(todaySpentCentavos);
+    final remaining = budget!.remainingCentavos(todaySpentCentavos);
+    final overBy = budget!.overByCentavos(todaySpentCentavos);
+    final ratio = budget!.usageRatio(todaySpentCentavos);
+    final barColor = isOver ? palette.expense : palette.income;
+
+    return TactileScale(
+      onTap: onTap,
+      child: Container(
+        key: const Key('daily_budget_card'),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: isOver ? palette.expenseTint : palette.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isOver ? palette.expense : palette.border,
+            width: isOver ? 1.3 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (isOver) ...[
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 16,
+                    color: palette.expense,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  "Today's Budget",
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: isOver ? palette.expense : palette.textSecondary,
+                      ),
+                ),
+                const Spacer(),
+                Text(
+                  isOver
+                      ? 'Over by ${CurrencyFormatter.formatCentavos(overBy)}'
+                      : '${CurrencyFormatter.formatCentavos(remaining)} left',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: isOver ? palette.expense : palette.income,
+                    fontFeatures: AppTheme.tabularFigures,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: Container(
+                height: 7,
+                color: isOver
+                    ? palette.expense.withValues(alpha: 0.2)
+                    : palette.surfaceAlt,
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: ratio,
+                  child: Container(color: barColor),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Text(
+                  '${CurrencyFormatter.formatCentavos(todaySpentCentavos)} of ${CurrencyFormatter.formatCentavos(budget!.limitCentavos)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                    fontFeatures: AppTheme.tabularFigures,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  'Edit',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.accent,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WalletsBreakdownCard extends StatelessWidget {
+  const _WalletsBreakdownCard({
+    required this.cashBalance,
+    required this.gcashBalance,
+    required this.onTransferTap,
+  });
+
+  final int cashBalance;
+  final int gcashBalance;
+  final VoidCallback onTransferTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: palette.border),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Text('Wallets', style: Theme.of(context).textTheme.labelMedium),
+              const Spacer(),
+              TactileScale(
+                onTap: onTransferTap,
+                child: Container(
+                  key: const Key('home_transfer_button'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: palette.accent.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.swap_horiz_rounded,
+                        size: 14,
+                        color: palette.accent,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Transfer',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: palette.accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _WalletMiniTile(
+                  label: 'Cash',
+                  amount: CurrencyFormatter.formatCentavos(cashBalance),
+                  icon: Icons.payments_outlined,
+                  accent: palette.income,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _WalletMiniTile(
+                  label: 'GCash',
+                  amount: CurrencyFormatter.formatCentavos(gcashBalance),
+                  icon: Icons.account_balance_wallet_outlined,
+                  accent: palette.accent,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WalletMiniTile extends StatelessWidget {
+  const _WalletMiniTile({
+    required this.label,
+    required this.amount,
+    required this.icon,
+    required this.accent,
+  });
+
+  final String label;
+  final String amount;
+  final IconData icon;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: palette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: accent),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            amount,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: palette.textPrimary,
+              fontFeatures: AppTheme.tabularFigures,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

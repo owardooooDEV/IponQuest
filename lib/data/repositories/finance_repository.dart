@@ -1,7 +1,9 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../database/app_database.dart';
+import '../models/daily_budget.dart';
 import '../models/money_entry.dart';
+import '../models/notification_draft.dart';
 import '../models/savings_goal.dart';
 
 class FinanceRepository {
@@ -20,7 +22,11 @@ class FinanceRepository {
 
   Future<MoneyEntry> insertEntry(MoneyEntry entry) async {
     final db = await _appDatabase.database;
-    final id = await db.insert('transactions', entry.toMap());
+    final id = await db.insert(
+      'transactions',
+      entry.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
     return entry.copyWith(id: id);
   }
 
@@ -70,10 +76,70 @@ class FinanceRepository {
       return goal;
     }
 
-    // Deactivate any previous goal so only one active goal exists.
     await db.update('savings_goals', {'is_active': 0});
     final id = await db.insert('savings_goals', goal.toMap());
     return goal.copyWith(id: id);
+  }
+
+  Future<Map<String, DailyBudget>> getAllDailyBudgets() async {
+    final db = await _appDatabase.database;
+    final rows = await db.query('daily_budgets', orderBy: 'budget_date DESC');
+    return {
+      for (final row in rows)
+        row['budget_date'] as String: DailyBudget.fromMap(row),
+    };
+  }
+
+  Future<void> upsertDailyBudget(DailyBudget budget) async {
+    final db = await _appDatabase.database;
+    await db.insert(
+      'daily_budgets',
+      budget.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteDailyBudget(String budgetDate) async {
+    final db = await _appDatabase.database;
+    await db.delete(
+      'daily_budgets',
+      where: 'budget_date = ?',
+      whereArgs: [budgetDate],
+    );
+  }
+
+  Future<List<NotificationDraft>> getPendingDrafts() async {
+    final db = await _appDatabase.database;
+    final rows = await db.query(
+      'notification_drafts',
+      where: 'status = ?',
+      whereArgs: [DraftStatus.pending.dbValue],
+      orderBy: 'captured_at DESC, id DESC',
+    );
+    return rows.map(NotificationDraft.fromMap).toList();
+  }
+
+  /// Inserts a draft if its [dedupeKey] does not already exist.
+  /// Returns the saved [NotificationDraft] if inserted, or null if duplicate.
+  Future<NotificationDraft?> insertDraftIfNew(NotificationDraft draft) async {
+    final db = await _appDatabase.database;
+    final id = await db.insert(
+      'notification_drafts',
+      draft.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    if (id == 0) return null;
+    return draft.copyWith(id: id);
+  }
+
+  Future<void> updateDraftStatus(int id, DraftStatus status) async {
+    final db = await _appDatabase.database;
+    await db.update(
+      'notification_drafts',
+      {'status': status.dbValue},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   Future<String?> getSetting(String key) async {

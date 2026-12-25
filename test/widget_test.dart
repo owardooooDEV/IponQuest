@@ -1,75 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:iponquest/data/database/app_database.dart';
 import 'package:iponquest/data/models/money_entry.dart';
-import 'package:iponquest/data/models/savings_goal.dart';
-import 'package:iponquest/data/repositories/finance_repository.dart';
+import 'package:iponquest/data/repositories/in_memory_finance_repository.dart';
 import 'package:iponquest/main.dart';
 import 'package:iponquest/state/finance_provider.dart';
 import 'package:iponquest/state/theme_provider.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _InMemoryFinanceRepository extends FinanceRepository {
-  _InMemoryFinanceRepository() : super(AppDatabase());
-
-  final List<MoneyEntry> _entries = [];
-  final Map<String, String> _settings = {};
-  SavingsGoal? _goal;
-  int _nextId = 1;
-
-  @override
-  Future<List<MoneyEntry>> getAllEntries() async {
-    final copy = List<MoneyEntry>.from(_entries);
-    copy.sort((a, b) {
-      final dateCmp = b.entryDate.compareTo(a.entryDate);
-      if (dateCmp != 0) return dateCmp;
-      return b.createdAt.compareTo(a.createdAt);
-    });
-    return copy;
-  }
-
-  @override
-  Future<MoneyEntry> insertEntry(MoneyEntry entry) async {
-    final saved = entry.copyWith(id: _nextId++);
-    _entries.add(saved);
-    return saved;
-  }
-
-  @override
-  Future<void> updateEntry(MoneyEntry entry) async {
-    final idx = _entries.indexWhere((e) => e.id == entry.id);
-    if (idx != -1) _entries[idx] = entry;
-  }
-
-  @override
-  Future<void> deleteEntry(int id) async {
-    _entries.removeWhere((e) => e.id == id);
-  }
-
-  @override
-  Future<SavingsGoal?> getActiveGoal() async => _goal;
-
-  @override
-  Future<SavingsGoal> upsertActiveGoal(SavingsGoal goal) async {
-    _goal = goal.id == null ? goal.copyWith(id: 1) : goal;
-    return _goal!;
-  }
-
-  @override
-  Future<String?> getSetting(String key) async => _settings[key];
-
-  @override
-  Future<void> setSetting(String key, String value) async {
-    _settings[key] = value;
-  }
-}
-
 void main() {
-  late _InMemoryFinanceRepository repo;
+  late InMemoryFinanceRepository repo;
   late FinanceProvider provider;
   late ThemeProvider themeProvider;
 
   setUp(() async {
-    repo = _InMemoryFinanceRepository();
+    repo = InMemoryFinanceRepository();
     provider = FinanceProvider(repo);
     themeProvider = ThemeProvider(repo);
     await provider.loadAll();
@@ -129,16 +72,25 @@ void main() {
     expect(find.text('Personal · Money Left'), findsOneWidget);
     expect(find.text("Today's Spending"), findsOneWidget);
     expect(find.text('₱120.00'), findsAtLeastNWidgets(1));
-    expect(find.text('New Earbuds'), findsOneWidget);
+    expect(find.text('Wallets'), findsOneWidget);
+    expect(find.text('Cash'), findsAtLeastNWidgets(1));
+    expect(find.text('GCash'), findsAtLeastNWidgets(1));
     expect(find.byKey(const Key('add_entry_fab')), findsOneWidget);
     // Goal button only exists in the bottom navigation bar (no duplicate)
     expect(find.text('Goal'), findsOneWidget);
 
-    // Toggle Dark -> Light mode
+    // Toggle Dark -> Light mode (while top bar is visible)
     expect(themeProvider.themeMode, ThemeMode.dark);
     await tester.tap(find.byKey(const Key('theme_toggle_button')));
     await tester.pumpAndSettle();
     expect(themeProvider.themeMode, ThemeMode.light);
+
+    await tester.scrollUntilVisible(
+      find.text('New Earbuds'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('New Earbuds'), findsOneWidget);
 
     // Switch to Daily Log tab
     await tester.tap(find.text('Daily Log'));
@@ -159,6 +111,14 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+
+    // Seed Cash balance so the ₱100.00 expense passes sufficient-balance check
+    await provider.addEntry(
+      type: EntryType.income,
+      amountCentavos: 50000,
+      category: EntryCategory.schoolMoney,
+      paymentMethod: PaymentMethod.cash,
+    );
 
     await tester.pumpWidget(
       IponQuestApp(
@@ -205,9 +165,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(provider.entries.length, 1);
-    expect(provider.entries.first.displayCategory, 'Mobile Load');
-    expect(provider.entries.first.amountCentavos, 10000);
-    expect(provider.entries.first.paymentMethod, PaymentMethod.cash);
+    expect(provider.entries.length, 2);
+    final expense =
+        provider.entries.firstWhere((e) => e.type == EntryType.expense);
+    expect(expense.displayCategory, 'Mobile Load');
+    expect(expense.amountCentavos, 10000);
+    expect(expense.paymentMethod, PaymentMethod.cash);
   });
 }

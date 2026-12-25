@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -24,8 +24,29 @@ class EntryRowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final isIncome = entry.type == EntryType.income;
-    final accent = isIncome ? palette.income : palette.expense;
-    final tint = isIncome ? palette.incomeTint : palette.expenseTint;
+    final isTransfer = entry.type == EntryType.transfer;
+
+    final accent = isTransfer
+        ? palette.accent
+        : (isIncome ? palette.income : palette.expense);
+    final tint = isTransfer
+        ? palette.accent.withValues(alpha: 0.14)
+        : (isIncome ? palette.incomeTint : palette.expenseTint);
+
+    final amountText = isTransfer
+        ? CurrencyFormatter.formatCentavos(entry.amountCentavos)
+        : CurrencyFormatter.formatCentavos(
+            entry.signedCentavos,
+            showSign: true,
+          );
+
+    final amountColor = isTransfer
+        ? palette.accent
+        : (isIncome ? palette.income : palette.textPrimary);
+
+    final walletLabel = isTransfer
+        ? 'Transfer'
+        : entry.paymentMethod.label;
 
     final content = InkWell(
       onTap: () {
@@ -63,28 +84,52 @@ class EntryRowTile extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                   ),
-                  if (entry.note != null && entry.note!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      entry.note!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.surfaceAlt,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Text(
+                          walletLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (entry.note != null &&
+                          entry.note!.trim().isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            entry.note!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ],
               ),
             ),
             const SizedBox(width: 10),
             Text(
-              CurrencyFormatter.formatCentavos(
-                entry.signedCentavos,
-                showSign: true,
-              ),
+              amountText,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: 14,
                 fontWeight: FontWeight.w700,
-                color: isIncome ? palette.income : palette.textPrimary,
+                color: amountColor,
                 fontFeatures: AppTheme.tabularFigures,
               ),
             ),

@@ -1,13 +1,17 @@
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
 import '../core/utils/haptics.dart';
+import '../features/analytics/analytics_screen.dart';
 import '../features/daily_log/daily_log_screen.dart';
 import '../features/entry_sheet/quick_entry_sheet.dart';
+import '../features/gcash_capture/gcash_capture_service.dart';
 import '../features/home/home_screen.dart';
 import '../features/savings_goal/savings_goal_screen.dart';
+import '../state/finance_provider.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -16,8 +20,38 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (GCashCaptureService.isSupportedPlatform) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          GCashCaptureService.syncCapturedDrafts(
+            context.read<FinanceProvider>(),
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        GCashCaptureService.isSupportedPlatform &&
+        mounted) {
+      GCashCaptureService.syncCapturedDrafts(context.read<FinanceProvider>());
+    }
+  }
 
   void _selectTab(int index) {
     if (_currentIndex == index) return;
@@ -37,9 +71,10 @@ class _AppShellState extends State<AppShell> {
         children: [
           HomeScreen(
             onOpenDailyLog: () => _selectTab(1),
-            onOpenGoal: () => _selectTab(2),
+            onOpenGoal: () => _selectTab(3),
           ),
           const DailyLogScreen(),
+          const AnalyticsScreen(),
           const SavingsGoalScreen(),
         ],
       ),
@@ -95,11 +130,18 @@ class _AppShellState extends State<AppShell> {
                       onTap: () => _selectTab(1),
                     ),
                     _NavItem(
+                      label: 'Analytics',
+                      icon: Icons.bar_chart_outlined,
+                      activeIcon: Icons.bar_chart_rounded,
+                      selected: _currentIndex == 2,
+                      onTap: () => _selectTab(2),
+                    ),
+                    _NavItem(
                       label: 'Goal',
                       icon: Icons.flag_outlined,
                       activeIcon: Icons.flag_rounded,
-                      selected: _currentIndex == 2,
-                      onTap: () => _selectTab(2),
+                      selected: _currentIndex == 3,
+                      onTap: () => _selectTab(3),
                     ),
                   ],
                 ),

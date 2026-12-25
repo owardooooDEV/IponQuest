@@ -1,11 +1,11 @@
 {
-    "name": "iponquest",
-    "short_name": "iponquest",
+    "name": "IponQuest",
+    "short_name": "IponQuest",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#070B16",
+    "theme_color": "#070B16",
+    "description": "Personal offline money tracker and savings app in Philippine Pesos.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

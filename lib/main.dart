@@ -6,21 +6,24 @@ import 'app/app_shell.dart';
 import 'core/theme/app_theme.dart';
 import 'data/database/app_database.dart';
 import 'data/repositories/finance_repository.dart';
-import 'data/repositories/in_memory_finance_repository.dart';
+import 'data/repositories/web_finance_repository.dart';
 import 'features/splash/splash_screen.dart';
 import 'state/finance_provider.dart';
 import 'state/theme_provider.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   final FinanceRepository repository = kIsWeb
-      ? InMemoryFinanceRepository()
+      ? WebFinanceRepository()
       : FinanceRepository(AppDatabase());
 
   final financeProvider = FinanceProvider(repository);
   final themeProvider = ThemeProvider(repository);
-  await Future.wait([
+
+  // Kick off SQLite / localStorage loading immediately in parallel with
+  // rendering the first frame — never block runApp() with a black screen.
+  final readyFuture = Future.wait([
     financeProvider.loadAll(),
     themeProvider.load(),
   ]);
@@ -29,6 +32,7 @@ Future<void> main() async {
     IponQuestApp(
       financeProvider: financeProvider,
       themeProvider: themeProvider,
+      readyFuture: readyFuture,
     ),
   );
 }
@@ -38,11 +42,13 @@ class IponQuestApp extends StatelessWidget {
     super.key,
     required this.financeProvider,
     required this.themeProvider,
+    this.readyFuture,
     this.showSplash = true,
   });
 
   final FinanceProvider financeProvider;
   final ThemeProvider themeProvider;
+  final Future<void>? readyFuture;
   final bool showSplash;
 
   @override
@@ -84,7 +90,9 @@ class IponQuestApp extends StatelessWidget {
                     );
                   }
                 : null,
-            home: showSplash ? const SplashScreen() : const AppShell(),
+            home: showSplash
+                ? SplashScreen(readyFuture: readyFuture)
+                : const AppShell(),
           );
         },
       ),
