@@ -249,4 +249,39 @@ void main() {
     expect(provider.entries.first.note, 'Ramen');
     expect(provider.gcashBalanceCentavos, -18500);
   });
+
+  test('Multiple savings goals persist, edit independently, and support delete + Undo',
+      () async {
+    final g1 = await provider.saveGoal(
+      name: 'New Earbuds',
+      targetAmountCentavos: 300000,
+      targetDate: DateTime(2027, 2, 1),
+    );
+    final g2 = await provider.saveGoal(
+      name: 'Emergency Fund',
+      targetAmountCentavos: 1000000,
+      targetDate: DateTime(2027, 6, 1),
+    );
+
+    expect(provider.goals.length, 2);
+
+    // Edit g1 without affecting g2
+    await provider.saveGoal(
+      id: g1.id,
+      name: 'Sony Earbuds',
+      targetAmountCentavos: 350000,
+      targetDate: DateTime(2027, 2, 1),
+    );
+    expect(provider.goals.length, 2);
+    expect(provider.goals.first.name, 'Sony Earbuds');
+    expect(provider.goals.last.id, g2.id);
+
+    // Delete g2 and restore via Undo
+    final removed = await provider.deleteGoal(g2.id!);
+    expect(removed, isNotNull);
+    expect(provider.goals.length, 1);
+
+    await provider.restoreGoal(removed!);
+    expect(provider.goals.length, 2);
+  });
 }

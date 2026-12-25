@@ -52,33 +52,59 @@ class FinanceRepository {
     );
   }
 
-  Future<SavingsGoal?> getActiveGoal() async {
+  Future<List<SavingsGoal>> getAllGoals() async {
     final db = await _appDatabase.database;
     final rows = await db.query(
       'savings_goals',
       where: 'is_active = 1',
-      orderBy: 'updated_at DESC, id DESC',
-      limit: 1,
+      orderBy: 'target_date ASC, created_at ASC, id ASC',
     );
-    if (rows.isEmpty) return null;
-    return SavingsGoal.fromMap(rows.first);
+    return rows.map(SavingsGoal.fromMap).toList();
+  }
+
+  Future<SavingsGoal?> getActiveGoal() async {
+    final goals = await getAllGoals();
+    return goals.isEmpty ? null : goals.first;
+  }
+
+  Future<SavingsGoal> insertGoal(SavingsGoal goal) async {
+    final db = await _appDatabase.database;
+    final id = await db.insert(
+      'savings_goals',
+      goal.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return goal.copyWith(id: id);
+  }
+
+  Future<void> updateGoal(SavingsGoal goal) async {
+    if (goal.id == null) {
+      throw ArgumentError('Cannot update a SavingsGoal without an id.');
+    }
+    final db = await _appDatabase.database;
+    await db.update(
+      'savings_goals',
+      goal.toMap(),
+      where: 'id = ?',
+      whereArgs: [goal.id],
+    );
+  }
+
+  Future<void> deleteGoal(int id) async {
+    final db = await _appDatabase.database;
+    await db.delete(
+      'savings_goals',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   Future<SavingsGoal> upsertActiveGoal(SavingsGoal goal) async {
-    final db = await _appDatabase.database;
     if (goal.id != null) {
-      await db.update(
-        'savings_goals',
-        goal.toMap(),
-        where: 'id = ?',
-        whereArgs: [goal.id],
-      );
+      await updateGoal(goal);
       return goal;
     }
-
-    await db.update('savings_goals', {'is_active': 0});
-    final id = await db.insert('savings_goals', goal.toMap());
-    return goal.copyWith(id: id);
+    return insertGoal(goal);
   }
 
   Future<Map<String, DailyBudget>> getAllDailyBudgets() async {

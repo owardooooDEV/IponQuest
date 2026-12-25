@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/haptics.dart';
 import '../../core/widgets/adaptive_widgets.dart';
 import '../../data/models/savings_goal.dart';
 import '../../state/finance_provider.dart';
@@ -17,7 +19,7 @@ class SavingsGoalScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final provider = context.watch<FinanceProvider>();
-    final goal = provider.activeGoal;
+    final goals = provider.goals;
     final savedCentavos = provider.currentSavedCentavos;
 
     return SafeArea(
@@ -37,7 +39,7 @@ class SavingsGoalScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Savings Goal',
+                          'Savings Goals',
                           style: Theme.of(context).textTheme.headlineMedium,
                         ),
                         const SizedBox(height: 2),
@@ -48,40 +50,49 @@ class SavingsGoalScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (goal != null)
-                    TactileScale(
-                      onTap: () =>
-                          showEditGoalSheet(context, existingGoal: goal),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: palette.border),
-                        ),
-                        child: Text(
-                          'Edit',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: palette.accent,
+                  TactileScale(
+                    onTap: () => showEditGoalSheet(context),
+                    child: Container(
+                      key: const Key('add_goal_button'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.accent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.add_rounded,
+                            size: 16,
+                            color: Colors.white,
                           ),
-                        ),
+                          SizedBox(width: 4),
+                          Text(
+                            'New Goal',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
                 ],
               ),
             ),
           ),
 
-          if (goal == null)
+          if (goals.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 140),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -101,14 +112,14 @@ class SavingsGoalScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'No savings goal yet',
+                      'No savings goals yet',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             fontSize: 18,
                           ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Set a target amount and date to track how much closer you are with every peso saved.',
+                      'Add one or more savings targets to track your progress with every peso saved.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -143,20 +154,60 @@ class SavingsGoalScreen extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 160),
               sliver: SliverList.list(
                 children: [
-                  _GoalProgressHeroCard(
-                    goal: goal,
+                  // Overview Summary Card
+                  _GoalsOverviewCard(
+                    goals: goals,
                     savedCentavos: savedCentavos,
                   ),
                   const SizedBox(height: 14),
-                  _GoalMetricsGrid(
-                    goal: goal,
-                    savedCentavos: savedCentavos,
-                  ),
-                  const SizedBox(height: 14),
-                  _DailyPaceCard(
-                    goal: goal,
-                    savedCentavos: savedCentavos,
-                  ),
+
+                  // List of Individual Goal Cards (tap or swipe left to edit/delete)
+                  ...goals.map((goal) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(22),
+                        child: Slidable(
+                          key: ValueKey('goal_${goal.id ?? goal.name}'),
+                          endActionPane: ActionPane(
+                            motion: const DrawerMotion(),
+                            extentRatio: 0.42,
+                            children: [
+                              SlidableAction(
+                                onPressed: (_) {
+                                  AppHaptics.light();
+                                  showEditGoalSheet(
+                                    context,
+                                    existingGoal: goal,
+                                  );
+                                },
+                                backgroundColor: palette.accent,
+                                foregroundColor: Colors.white,
+                                icon: Icons.edit_outlined,
+                                label: 'Edit',
+                              ),
+                              SlidableAction(
+                                onPressed: (_) =>
+                                    confirmAndDeleteGoalWithUndo(context, goal),
+                                backgroundColor: palette.destructive,
+                                foregroundColor: Colors.white,
+                                icon: Icons.delete_outline_rounded,
+                                label: 'Delete',
+                              ),
+                            ],
+                          ),
+                          child: _GoalItemCard(
+                            goal: goal,
+                            savedCentavos: savedCentavos,
+                            onTap: () => showEditGoalSheet(
+                              context,
+                              existingGoal: goal,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
                 ],
               ),
             ),
@@ -166,14 +217,93 @@ class SavingsGoalScreen extends StatelessWidget {
   }
 }
 
-class _GoalProgressHeroCard extends StatelessWidget {
-  const _GoalProgressHeroCard({
+class _GoalsOverviewCard extends StatelessWidget {
+  const _GoalsOverviewCard({
+    required this.goals,
+    required this.savedCentavos,
+  });
+
+  final List<SavingsGoal> goals;
+  final int savedCentavos;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final reachedCount =
+        goals.where((g) => g.remainingCentavos(savedCentavos) == 0).length;
+    final totalTarget =
+        goals.fold<int>(0, (sum, g) => sum + g.targetAmountCentavos);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Available Saved',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  CurrencyFormatter.formatCentavos(savedCentavos),
+                  style: TextStyle(
+                    fontFamily: AppTheme.displayFont,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    fontVariations: AppTheme.boldVariation,
+                    color: palette.textPrimary,
+                    fontFeatures: AppTheme.tabularFigures,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '$reachedCount of ${goals.length} reached',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: reachedCount == goals.length
+                      ? palette.income
+                      : palette.accent,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Targets: ${CurrencyFormatter.formatCentavos(totalTarget)}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontFeatures: AppTheme.tabularFigures,
+                    ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GoalItemCard extends StatelessWidget {
+  const _GoalItemCard({
     required this.goal,
     required this.savedCentavos,
+    required this.onTap,
   });
 
   final SavingsGoal goal;
   final int savedCentavos;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -181,306 +311,184 @@ class _GoalProgressHeroCard extends StatelessWidget {
     final progress = goal.progressRatio(savedCentavos);
     final remaining = goal.remainingCentavos(savedCentavos);
     final reached = remaining == 0;
-
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: palette.border),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  goal.name,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: reached ? palette.incomeTint : palette.surfaceAlt,
-                  borderRadius: BorderRadius.circular(99),
-                  border: Border.all(
-                    color: reached
-                        ? palette.income.withValues(alpha: 0.3)
-                        : palette.border,
-                  ),
-                ),
-                child: Text(
-                  reached ? 'Goal reached' : 'Active',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: reached ? palette.income : palette.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 22),
-
-          // Precision Minimalist Ring (no glow)
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0, end: progress),
-            duration: const Duration(milliseconds: 550),
-            curve: Curves.easeOutCubic,
-            builder: (context, animatedValue, _) {
-              final percent = (animatedValue * 100).round();
-              return SizedBox(
-                width: 168,
-                height: 168,
-                child: CustomPaint(
-                  painter: _PrecisionRingPainter(
-                    progress: animatedValue,
-                    trackColor: palette.surfaceAlt,
-                    progressColor: reached ? palette.income : palette.accent,
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '$percent%',
-                          style: TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -1.0,
-                            color: palette.textPrimary,
-                            fontFeatures: AppTheme.tabularFigures,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          reached ? 'Completed' : 'of target',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 20),
-
-          Text(
-            reached
-                ? 'You reached your ${CurrencyFormatter.formatCentavos(goal.targetAmountCentavos)} target!'
-                : 'Still need ${CurrencyFormatter.formatCentavos(remaining)}',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: reached ? palette.income : palette.textPrimary,
-              fontFeatures: AppTheme.tabularFigures,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GoalMetricsGrid extends StatelessWidget {
-  const _GoalMetricsGrid({
-    required this.goal,
-    required this.savedCentavos,
-  });
-
-  final SavingsGoal goal;
-  final int savedCentavos;
-
-  @override
-  Widget build(BuildContext context) {
     final days = goal.daysRemaining();
-    final daysSubtitle = days > 1
+    final pace = goal.dailyPaceCentavos(savedCentavos);
+
+    final daysLabel = days > 1
         ? '$days days left'
         : days == 1
             ? '1 day left'
             : days == 0
-                ? 'Target is today'
-                : '${days.abs()} days past target';
+                ? 'Due today'
+                : '${days.abs()}d past target';
 
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _MetricTile(
-                label: 'Saved so far',
-                value: CurrencyFormatter.formatCentavos(savedCentavos),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _MetricTile(
-                label: 'Target amount',
-                value: CurrencyFormatter.formatCentavos(
-                  goal.targetAmountCentavos,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _MetricTile(
-                label: 'Still need',
-                value: CurrencyFormatter.formatCentavos(
-                  goal.remainingCentavos(savedCentavos),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _MetricTile(
-                label: 'Target date',
-                value: CurrencyFormatter.formatFullDate(goal.targetDateTime),
-                subtitle: daysSubtitle,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
+    final paceLabel = pace == 0
+        ? 'Goal reached!'
+        : pace == null
+            ? 'Update target date'
+            : '${CurrencyFormatter.formatCentavos(pace)} / day';
 
-class _MetricTile extends StatelessWidget {
-  const _MetricTile({
-    required this.label,
-    required this.value,
-    this.subtitle,
-  });
-
-  final String label;
-  final String value;
-  final String? subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: palette.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-              color: palette.textPrimary,
-              fontFeatures: AppTheme.tabularFigures,
-            ),
+    return TactileScale(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: reached
+                ? palette.income.withValues(alpha: 0.45)
+                : palette.border,
           ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 3),
-            Text(
-              subtitle!,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontSize: 12,
-                  ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _DailyPaceCard extends StatelessWidget {
-  const _DailyPaceCard({
-    required this.goal,
-    required this.savedCentavos,
-  });
-
-  final SavingsGoal goal;
-  final int savedCentavos;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final pace = goal.dailyPaceCentavos(savedCentavos);
-
-    String title;
-    String subtitle;
-    if (pace == 0) {
-      title = 'Target achieved';
-      subtitle = 'You can update your goal anytime to start your next milestone.';
-    } else if (pace == null) {
-      title = 'Target date has passed';
-      subtitle = 'Edit your target date to calculate a fresh daily savings pace.';
-    } else {
-      title = '${CurrencyFormatter.formatCentavos(pace)} / day';
-      subtitle = 'Recommended daily savings pace to reach your goal on time.';
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: palette.surfaceAlt,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: palette.border),
-            ),
-            child: Icon(
-              Icons.trending_up_rounded,
-              size: 19,
-              color: palette.accent,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: palette.textPrimary,
-                    fontFeatures: AppTheme.tabularFigures,
-                  ),
+                // Compact animated precision ring
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: progress),
+                  duration: const Duration(milliseconds: 500),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, animatedValue, _) {
+                    final percent = (animatedValue * 100).round();
+                    return SizedBox(
+                      width: 64,
+                      height: 64,
+                      child: CustomPaint(
+                        painter: _PrecisionRingPainter(
+                          progress: animatedValue,
+                          trackColor: palette.surfaceAlt,
+                          progressColor:
+                              reached ? palette.income : palette.accent,
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$percent%',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: palette.textPrimary,
+                              fontFeatures: AppTheme.tabularFigures,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: Theme.of(context).textTheme.bodySmall,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              goal.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: reached
+                                  ? palette.incomeTint
+                                  : palette.surfaceAlt,
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: reached
+                                    ? palette.income.withValues(alpha: 0.35)
+                                    : palette.border,
+                              ),
+                            ),
+                            child: Text(
+                              reached ? 'Reached' : daysLabel,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: reached
+                                    ? palette.income
+                                    : palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        reached
+                            ? 'Target ${CurrencyFormatter.formatCentavos(goal.targetAmountCentavos)} achieved'
+                            : 'Still need ${CurrencyFormatter.formatCentavos(remaining)}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color:
+                              reached ? palette.income : palette.textPrimary,
+                          fontFeatures: AppTheme.tabularFigures,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${CurrencyFormatter.formatCentavos(savedCentavos)} / ${CurrencyFormatter.formatCentavos(goal.targetAmountCentavos)}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontFeatures: AppTheme.tabularFigures,
+                            ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            const Divider(),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(
+                  Icons.calendar_today_outlined,
+                  size: 13,
+                  color: palette.textMuted,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  CurrencyFormatter.formatFullDate(goal.targetDateTime),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const Spacer(),
+                Icon(
+                  Icons.trending_up_rounded,
+                  size: 14,
+                  color: reached ? palette.income : palette.accent,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  paceLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: reached ? palette.income : palette.accent,
+                    fontFeatures: AppTheme.tabularFigures,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -499,7 +507,7 @@ class _PrecisionRingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const strokeWidth = 10.0;
+    const strokeWidth = 6.5;
     final center = Offset(size.width / 2, size.height / 2);
     final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
 

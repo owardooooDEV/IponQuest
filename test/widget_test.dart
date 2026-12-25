@@ -101,7 +101,7 @@ void main() {
     // Switch to Goal tab (bottom nav bar)
     await tester.tap(find.text('Goal'));
     await tester.pumpAndSettle();
-    expect(find.text('Savings Goal'), findsWidgets);
+    expect(find.text('Savings Goals'), findsOneWidget);
     expect(find.text('Still need ₱1,620.00'), findsOneWidget);
   });
 

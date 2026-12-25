@@ -13,8 +13,9 @@ class InMemoryFinanceRepository extends FinanceRepository {
   final Map<String, DailyBudget> _budgets = {};
   final List<NotificationDraft> _drafts = [];
   final Map<String, String> _settings = {};
-  SavingsGoal? _goal;
+  final List<SavingsGoal> _goals = [];
   int _nextEntryId = 1;
+  int _nextGoalId = 1;
   int _nextDraftId = 1;
 
   @override
@@ -52,12 +53,46 @@ class InMemoryFinanceRepository extends FinanceRepository {
   }
 
   @override
-  Future<SavingsGoal?> getActiveGoal() async => _goal;
+  Future<List<SavingsGoal>> getAllGoals() async {
+    final copy = List<SavingsGoal>.from(_goals.where((g) => g.isActive));
+    copy.sort((a, b) => a.targetDate.compareTo(b.targetDate));
+    return copy;
+  }
+
+  @override
+  Future<SavingsGoal?> getActiveGoal() async {
+    final all = await getAllGoals();
+    return all.isEmpty ? null : all.first;
+  }
+
+  @override
+  Future<SavingsGoal> insertGoal(SavingsGoal goal) async {
+    final id = goal.id ?? _nextGoalId++;
+    if (id >= _nextGoalId) _nextGoalId = id + 1;
+    _goals.removeWhere((g) => g.id == id);
+    final saved = goal.copyWith(id: id);
+    _goals.add(saved);
+    return saved;
+  }
+
+  @override
+  Future<void> updateGoal(SavingsGoal goal) async {
+    final idx = _goals.indexWhere((g) => g.id == goal.id);
+    if (idx != -1) _goals[idx] = goal;
+  }
+
+  @override
+  Future<void> deleteGoal(int id) async {
+    _goals.removeWhere((g) => g.id == id);
+  }
 
   @override
   Future<SavingsGoal> upsertActiveGoal(SavingsGoal goal) async {
-    _goal = goal.id == null ? goal.copyWith(id: 1) : goal;
-    return _goal!;
+    if (goal.id != null) {
+      await updateGoal(goal);
+      return goal;
+    }
+    return insertGoal(goal);
   }
 
   @override

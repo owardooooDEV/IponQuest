@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -17,6 +17,58 @@ Future<void> showEditGoalSheet(
     context: context,
     builder: (_) => EditGoalSheet(existingGoal: existingGoal),
   );
+}
+
+Future<bool> confirmAndDeleteGoalWithUndo(
+  BuildContext context,
+  SavingsGoal goal,
+) async {
+  if (goal.id == null) return false;
+
+  final confirmed = await showAdaptiveConfirmDialog(
+    context: context,
+    title: 'Delete goal?',
+    message:
+        'Remove "${goal.name}" (${CurrencyFormatter.formatCentavos(goal.targetAmountCentavos)})?',
+  );
+  if (!confirmed || !context.mounted) return false;
+
+  final provider = context.read<FinanceProvider>();
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final palette = context.palette;
+
+  final removed = await provider.deleteGoal(goal.id!);
+  if (removed == null) return false;
+
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 84),
+      backgroundColor: palette.surfaceAlt,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: palette.border),
+      ),
+      duration: const Duration(seconds: 4),
+      content: Text(
+        'Deleted goal "${removed.name}"',
+        style: TextStyle(
+          color: palette.textPrimary,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      action: SnackBarAction(
+        label: 'Undo',
+        textColor: palette.accent,
+        onPressed: () {
+          AppHaptics.selection();
+          provider.restoreGoal(removed);
+        },
+      ),
+    ),
+  );
+  return true;
 }
 
 class EditGoalSheet extends StatefulWidget {
@@ -82,7 +134,7 @@ class _EditGoalSheetState extends State<EditGoalSheet> {
     }
     if (targetCentavos == null) {
       AppHaptics.light();
-      setState(() => _error = 'Enter a target amount greater than ₱0.');
+      setState(() => _error = 'Enter a target amount greater than ₱0.00.');
       return;
     }
 
@@ -93,6 +145,7 @@ class _EditGoalSheetState extends State<EditGoalSheet> {
 
     try {
       await context.read<FinanceProvider>().saveGoal(
+            id: widget.existingGoal?.id,
             name: name,
             targetAmountCentavos: targetCentavos,
             targetDate: _targetDate,
@@ -102,6 +155,13 @@ class _EditGoalSheetState extends State<EditGoalSheet> {
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
+  }
+
+  Future<void> _deleteExisting() async {
+    final goal = widget.existingGoal;
+    if (goal?.id == null) return;
+    final deleted = await confirmAndDeleteGoalWithUndo(context, goal!);
+    if (deleted && mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -118,13 +178,23 @@ class _EditGoalSheetState extends State<EditGoalSheet> {
           Row(
             children: [
               Text(
-                isEditing ? 'Edit Savings Goal' : 'Set Savings Goal',
+                isEditing ? 'Edit Savings Goal' : 'New Savings Goal',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
                     ),
               ),
               const Spacer(),
+              if (isEditing)
+                IconButton(
+                  tooltip: 'Delete goal',
+                  onPressed: _deleteExisting,
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: palette.destructive,
+                    size: 20,
+                  ),
+                ),
               IconButton(
                 tooltip: 'Close',
                 onPressed: () => Navigator.of(context).pop(),
@@ -254,7 +324,7 @@ class _EditGoalSheetState extends State<EditGoalSheet> {
                       ),
                     )
                   : Text(
-                      isEditing ? 'Update Goal' : 'Save Goal',
+                      isEditing ? 'Update Goal' : 'Add Goal',
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 16,

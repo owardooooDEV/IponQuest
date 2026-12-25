@@ -15,10 +15,12 @@ class WebFinanceRepository extends FinanceRepository {
   WebFinanceRepository() : super(AppDatabase());
 
   static const _entriesKey = 'iponquest_v3_entries';
-  static const _goalKey = 'iponquest_v3_goal';
+  static const _legacyGoalKey = 'iponquest_v3_goal';
+  static const _goalsKey = 'iponquest_v3_goals';
   static const _budgetsKey = 'iponquest_v3_budgets';
   static const _settingsKey = 'iponquest_v3_settings';
   static const _nextIdKey = 'iponquest_v3_next_id';
+  static const _nextGoalIdKey = 'iponquest_v3_next_goal_id';
 
   SharedPreferences? _prefs;
 
@@ -89,21 +91,91 @@ class WebFinanceRepository extends FinanceRepository {
   }
 
   @override
-  Future<SavingsGoal?> getActiveGoal() async {
+  Future<List<SavingsGoal>> getAllGoals() async {
     final prefs = await _store;
-    final raw = prefs.getString(_goalKey);
-    if (raw == null || raw.isEmpty) return null;
-    return SavingsGoal.fromMap(
-      Map<String, Object?>.from(jsonDecode(raw) as Map),
+    final raw = prefs.getString(_goalsKey);
+    if (raw != null && raw.isNotEmpty) {
+      final list = (jsonDecode(raw) as List<dynamic>)
+          .map((e) => SavingsGoal.fromMap(Map<String, Object?>.from(e as Map)))
+          .where((g) => g.isActive)
+          .toList();
+      list.sort((a, b) => a.targetDate.compareTo(b.targetDate));
+      return list;
+    }
+
+    // Seamless migration from legacy single-goal key
+    final legacyRaw = prefs.getString(_legacyGoalKey);
+    if (legacyRaw != null && legacyRaw.isNotEmpty) {
+      final single = SavingsGoal.fromMap(
+        Map<String, Object?>.from(jsonDecode(legacyRaw) as Map),
+      );
+      await _saveGoals([single]);
+      await prefs.remove(_legacyGoalKey);
+      return [single];
+    }
+    return [];
+  }
+
+  Future<void> _saveGoals(List<SavingsGoal> goals) async {
+    final prefs = await _store;
+    await prefs.setString(
+      _goalsKey,
+      jsonEncode(goals.map((g) => g.toMap()).toList()),
     );
   }
 
   @override
-  Future<SavingsGoal> upsertActiveGoal(SavingsGoal goal) async {
+  Future<SavingsGoal?> getActiveGoal() async {
+    final goals = await getAllGoals();
+    return goals.isEmpty ? null : goals.first;
+  }
+
+  @override
+  Future<SavingsGoal> insertGoal(SavingsGoal goal) async {
     final prefs = await _store;
-    final saved = goal.id == null ? goal.copyWith(id: 1) : goal;
-    await prefs.setString(_goalKey, jsonEncode(saved.toMap()));
+    final goals = await getAllGoals();
+    int id;
+    if (goal.id != null) {
+      id = goal.id!;
+      goals.removeWhere((g) => g.id == id);
+      final nextId = prefs.getInt(_nextGoalIdKey) ?? 1;
+      if (id >= nextId) {
+        await prefs.setInt(_nextGoalIdKey, id + 1);
+      }
+    } else {
+      id = prefs.getInt(_nextGoalIdKey) ?? (goals.length + 1);
+      await prefs.setInt(_nextGoalIdKey, id + 1);
+    }
+    final saved = goal.copyWith(id: id);
+    goals.add(saved);
+    await _saveGoals(goals);
     return saved;
+  }
+
+  @override
+  Future<void> updateGoal(SavingsGoal goal) async {
+    final goals = await getAllGoals();
+    final idx = goals.indexWhere((g) => g.id == goal.id);
+    if (idx != -1) {
+      goals[idx] = goal;
+      await _saveGoals(goals);
+    }
+  }
+
+  @override
+  Future<void> deleteGoal(int id) async {
+    final goals = await getAllGoals();
+    goals.removeWhere((g) => g.id == id);
+    await _saveGoals(goals);
+  }
+
+  @override
+  Future<SavingsGoal> upsertActiveGoal(SavingsGoal goal) async {
+    if (goal.id != null) {
+      await updateGoal(goal);
+      return goal;
+    }
+    return insertGoal(goal);
   }
 
   @override

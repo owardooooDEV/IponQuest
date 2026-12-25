@@ -13,13 +13,14 @@ class FinanceProvider extends ChangeNotifier {
   final FinanceRepository _repository;
 
   List<MoneyEntry> _entries = const [];
-  SavingsGoal? _activeGoal;
+  List<SavingsGoal> _goals = const [];
   Map<String, DailyBudget> _dailyBudgets = const {};
   List<NotificationDraft> _pendingDrafts = const [];
   bool _isLoading = true;
 
   List<MoneyEntry> get entries => _entries;
-  SavingsGoal? get activeGoal => _activeGoal;
+  List<SavingsGoal> get goals => _goals;
+  SavingsGoal? get activeGoal => _goals.isEmpty ? null : _goals.first;
   Map<String, DailyBudget> get dailyBudgets => _dailyBudgets;
   List<NotificationDraft> get pendingDrafts => _pendingDrafts;
   bool get isLoading => _isLoading;
@@ -147,12 +148,12 @@ class FinanceProvider extends ChangeNotifier {
     try {
       final results = await Future.wait([
         _repository.getAllEntries(),
-        _repository.getActiveGoal(),
+        _repository.getAllGoals(),
         _repository.getAllDailyBudgets(),
         _repository.getPendingDrafts(),
       ]);
       _entries = results[0] as List<MoneyEntry>;
-      _activeGoal = results[1] as SavingsGoal?;
+      _goals = results[1] as List<SavingsGoal>;
       _dailyBudgets = results[2] as Map<String, DailyBudget>;
       _pendingDrafts = results[3] as List<NotificationDraft>;
     } finally {
@@ -227,22 +228,46 @@ class FinanceProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> saveGoal({
+  Future<SavingsGoal> saveGoal({
+    int? id,
     required String name,
     required int targetAmountCentavos,
     required DateTime targetDate,
   }) async {
     final now = DateTime.now();
+    final existing = id == null
+        ? null
+        : _goals.cast<SavingsGoal?>().firstWhere(
+              (g) => g?.id == id,
+              orElse: () => null,
+            );
     final goal = SavingsGoal(
-      id: _activeGoal?.id,
+      id: id,
       name: name.trim(),
       targetAmountCentavos: targetAmountCentavos,
       targetDate: CurrencyFormatter.toDateKey(targetDate),
       isActive: true,
-      createdAt: _activeGoal?.createdAt ?? now,
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
-    _activeGoal = await _repository.upsertActiveGoal(goal);
+    final saved = await _repository.upsertActiveGoal(goal);
+    _goals = await _repository.getAllGoals();
+    notifyListeners();
+    return saved;
+  }
+
+  Future<SavingsGoal?> deleteGoal(int id) async {
+    final idx = _goals.indexWhere((g) => g.id == id);
+    final removed = idx == -1 ? null : _goals[idx];
+    await _repository.deleteGoal(id);
+    _goals = _goals.where((g) => g.id != id).toList();
+    notifyListeners();
+    return removed;
+  }
+
+  Future<void> restoreGoal(SavingsGoal goal) async {
+    await _repository.insertGoal(goal);
+    _goals = await _repository.getAllGoals();
     notifyListeners();
   }
 
